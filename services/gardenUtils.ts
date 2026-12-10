@@ -6,6 +6,15 @@ import {
   UserRole,
 } from '../types';
 
+/** 花園各階段的名稱；首頁入口卡也要用，所以放在這裡而不是元件裡（元件是延遲載入的） */
+export const GARDEN_STAGE_LABELS = ['種子', '發芽', '長出新葉', '小植株', '花苞', '開花'];
+
+/** 花園名稱取兩個孩子名字的最後一個字，例如「鈞佑花園」 */
+export const getGardenName = (children: User[]): string => {
+  const nameCharacters = children.slice(0, 2).map((child) => Array.from(child.name).at(-1) ?? child.name);
+  return nameCharacters.length > 0 ? `${nameCharacters.join('')}花園` : '家庭花園';
+};
+
 export interface GardenSpecies {
   id: string;
   commonName: string;

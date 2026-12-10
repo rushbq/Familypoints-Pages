@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Button } from './ui/Button';
 import { Icons } from './Icons';
 import {
@@ -31,6 +31,16 @@ const Rule: React.FC<{ n: number; title: string; children: React.ReactNode }> = 
  * 規則裡的數字直接取自設定常數，改了平衡不用回來改文案。
  */
 export const BeyRulesModal: React.FC<BeyRulesModalProps> = ({ isOpen, onClose }) => {
+  // Esc 關閉，和其他 modal 同一套行為
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const weakPercent = Math.round(WEAKENED_MULTIPLIER * 100);
@@ -42,8 +52,12 @@ export const BeyRulesModal: React.FC<BeyRulesModalProps> = ({ isOpen, onClose })
       role="dialog"
       aria-modal="true"
       aria-labelledby="bey-rules-title"
+      onClick={onClose}
     >
-      <div className="flex max-h-[85vh] w-full max-w-md flex-col bg-bey-panel soft-card clip-notch">
+      <div
+        className="flex max-h-[85vh] w-full max-w-md flex-col bg-bey-panel soft-card clip-notch"
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="flex flex-shrink-0 items-center justify-between gap-2 border-b border-bey-steel px-4 py-3">
           <div>
             <p className="font-display text-[10px] font-bold tracking-[0.26em] text-bey-cyan">HOW TO PLAY</p>

@@ -7,7 +7,9 @@ import {
   getGardenContributions,
   getGardenPointsTowardNextWatering,
   getGardenPointsUntilNextWatering,
+  getGardenName,
   getGardenSpecies,
+  GARDEN_STAGE_LABELS as STAGE_LABELS,
   isCooperativeBloom,
   isGardenPlantBloomed,
 } from '../services/gardenUtils';
@@ -26,7 +28,6 @@ interface FamilyGardenProps {
   onOpenAlbum: () => void;
 }
 
-export const STAGE_LABELS = ['種子', '發芽', '長出新葉', '小植株', '花苞', '開花'];
 const WATERING_FEEDBACK = ['種子喝到水了！', '嫩芽冒出來了！', '長出新的葉片了！', '植物長得更高了！', '花苞準備開花了！', '植物開花了！'];
 
 /** 澆水動畫總長度；水真正澆到土裡的時間點 */
@@ -129,10 +130,6 @@ const BloomEffect: React.FC<{ color: string; accent: string }> = ({ color, accen
   </div>
 );
 
-export const getGardenName = (children: User[]): string => {
-  const nameCharacters = children.slice(0, 2).map((child) => Array.from(child.name).at(-1) ?? child.name);
-  return nameCharacters.length > 0 ? `${nameCharacters.join('')}花園` : '家庭花園';
-};
 
 export const FamilyGarden: React.FC<FamilyGardenProps> = ({
   currentUser,

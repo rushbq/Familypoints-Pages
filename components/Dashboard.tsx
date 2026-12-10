@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   AppState,
   BeyBossAttempt,
@@ -28,23 +28,54 @@ import { Card } from './ui/Card';
 // Sub-components
 import { HistoryLog } from './HistoryLog';
 import { ActionLogger } from './ActionLogger';
-import { SettingsPanel } from './SettingsPanel';
 import { RewardRedeemer } from './RewardRedeemer';
 import { ConfirmationModal } from './ui/ConfirmationModal';
 import { ArenaMark } from './ArenaMark';
 import { BeyTop } from './BeyTop';
 import { ParentHome } from './ParentHome';
-import { FamilyGarden, getGardenName, STAGE_LABELS } from './FamilyGarden';
-import { BeyForge } from './BeyForge';
-import { BeyBoss } from './BeyBoss';
-import { BeyRulesModal } from './BeyRulesModal';
-import { GardenAlbum } from './GardenAlbum';
 import {
+  GARDEN_STAGE_LABELS as STAGE_LABELS,
   getActiveGardenPlant,
   getAvailableGardenWaterings,
+  getGardenName,
   getGardenPointsTowardNextWatering,
   isGardenPlantBloomed,
 } from '../services/gardenUtils';
+
+// 首頁以外的頁面延遲載入：開 app 只需要首頁，陀螺工房、花園、圖鑑、設定
+// 到點進去才下載，主程式檔才不會把每一頁都塞進第一次載入。
+const loadSettingsPanel = () => import('./SettingsPanel');
+const loadFamilyGarden = () => import('./FamilyGarden');
+const loadGardenAlbum = () => import('./GardenAlbum');
+const loadBeyForge = () => import('./BeyForge');
+const loadBeyBoss = () => import('./BeyBoss');
+const loadBeyRulesModal = () => import('./BeyRulesModal');
+
+const SettingsPanel = lazy(() => loadSettingsPanel().then((m) => ({ default: m.SettingsPanel })));
+const FamilyGarden = lazy(() => loadFamilyGarden().then((m) => ({ default: m.FamilyGarden })));
+const GardenAlbum = lazy(() => loadGardenAlbum().then((m) => ({ default: m.GardenAlbum })));
+const BeyForge = lazy(() => loadBeyForge().then((m) => ({ default: m.BeyForge })));
+const BeyBoss = lazy(() => loadBeyBoss().then((m) => ({ default: m.BeyBoss })));
+const BeyRulesModal = lazy(() => loadBeyRulesModal().then((m) => ({ default: m.BeyRulesModal })));
+
+/**
+ * 首頁畫好之後趁空檔把其他頁面先下載好，點頁籤時就不用等。
+ * 家長才需要設定頁，孩子不下載它。
+ */
+const prefetchPages = (isParent: boolean) => {
+  const loaders: Array<() => Promise<unknown>> = [loadBeyForge, loadBeyBoss, loadFamilyGarden, loadGardenAlbum, loadBeyRulesModal];
+  if (isParent) loaders.push(loadSettingsPanel);
+  const run = () => loaders.forEach((load) => { load().catch(() => { /* 離線或版本換了：真的點進去時再處理 */ }); });
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 4000 });
+  else setTimeout(run, 1500);
+};
+
+/** 延遲載入頁面還在下載時的佔位 */
+const PageLoading = () => (
+  <div className="flex min-h-[40vh] items-center justify-center" role="status" aria-live="polite">
+    <span className="text-sm font-normal text-bey-dim">載入中…</span>
+  </div>
+);
 import {
   DEFAULT_SCRAP_PER_DRAW,
   getAvailableBeyDraws,
@@ -140,6 +171,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   // 切頁時捲回頂端；否則從首頁底部的花園進圖鑑，會停在新頁面的中間
   const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    prefetchPages(isParent);
+  }, [isParent]);
   useEffect(() => {
     mainRef.current?.scrollTo(0, 0);
   }, [activeTab]);
@@ -782,7 +816,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
         )}
 
         <div className="relative mx-auto max-w-6xl p-3.5 pb-24 md:p-6 md:pb-24 lg:p-6 lg:pb-6 xl:p-8">
-          <div className="relative z-10">{renderContent()}</div>
+          <div className="relative z-10">
+            <Suspense fallback={<PageLoading />}>{renderContent()}</Suspense>
+          </div>
         </div>
       </main>
 
@@ -818,7 +854,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </nav>
 
-      <BeyRulesModal isOpen={showBeyRules} onClose={() => setShowBeyRules(false)} />
+      {showBeyRules && (
+        <Suspense fallback={null}>
+          <BeyRulesModal isOpen onClose={() => setShowBeyRules(false)} />
+        </Suspense>
+      )}
 
       {/* 加扣分操作視窗 (Modal) */}
       {isParent && loggingAction && (

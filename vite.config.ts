@@ -31,6 +31,27 @@ export default defineConfig({
       },
     },
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        // 第三方套件拆成獨立的檔案：它們很少變，每次部署只有自己的程式碼換檔名，
+        // 手機上的 Firebase、React 快取可以一直沿用。
+        // Firestore 單獨一包，因為光它就比其他 Firebase 模組加起來還大。
+        // 注意 `firebase/firestore` 這個轉出口也要跟 Firestore 同一包：放在另一包的話，
+        // 兩包會互相 import，正式版一載入就丟「Cannot access before initialization」。
+        manualChunks(id) {
+          // Rollup 的 CommonJS 共用小工具：React 一定會用到，放 React 那包，免得載 React 還得連帶下載 Dexie
+          if (id.includes('commonjsHelpers')) return 'vendor-react';
+          if (!id.includes('node_modules')) return undefined;
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
+          if (/node_modules\/(@firebase\/(firestore|webchannel-wrapper)|firebase\/firestore)\//.test(id)) return 'vendor-firestore';
+          if (/node_modules\/(@firebase|firebase)\//.test(id)) return 'vendor-firebase';
+          if (/node_modules\/(dexie|dexie-react-hooks)\//.test(id)) return 'vendor-dexie';
+          return undefined;
+        },
+      },
+    },
+  },
   define: {
     __APP_VERSION__: JSON.stringify(buildVersion),
   },
