@@ -167,7 +167,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const isParent = currentUser.role === UserRole.PARENT;
-  const isHomeTab = activeTab === 'overview' || activeTab === 'garden' || activeTab === 'album';
+  const isHomeTab = activeTab === 'overview';
+  // 圖鑑是花園的子頁，在圖鑑時亮的是「花園」
+  const isGardenTab = activeTab === 'garden' || activeTab === 'album';
+  // 工具列的小圓點：和首頁入口卡同一個條件，孩子在別的頁面也看得到「那裡有事可做」。
+  // 家長不澆水、不鍛造，不顯示。
+  const gardenHasTodo = !isParent && hasGardenTodo(data.familyGarden, currentUser.id);
+  const beyHasTodo = !isParent && hasBeyTodo(data.beyForge, data.beyBoss, currentUser.id);
 
   // 切頁時捲回頂端；否則從首頁底部的花園進圖鑑，會停在新頁面的中間
   const mainRef = useRef<HTMLElement>(null);
@@ -375,8 +381,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               />
             )}
 
-            {/* 收集區：只放入口卡，內容在各自的頁面；有事可做的那張才亮 */}
-            <CollectionTiles
+            {/* 收集區（只有孩子）：入口卡寫著「可以澆水 1 次」這類狀態，有事可做的那張才亮。
+                家長從工具列進陀螺和花園，首頁只放記分的事。 */}
+            {!isParent && <CollectionTiles
               currentUser={currentUser}
               users={data.users}
               forge={data.beyForge}
@@ -384,7 +391,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               garden={data.familyGarden}
               onOpenBey={() => setActiveTab('bey')}
               onOpenGarden={() => setActiveTab('garden')}
-            />
+            />}
 
              {/* 最近紀錄已移至「日誌」頁，首頁不再重複顯示 */}
           </div>
@@ -421,10 +428,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       case 'garden':
         return (
           <div className="space-y-3 animate-pop">
-            <button type="button" onClick={() => setActiveTab('overview')} className={BACK_BUTTON_CLASS}>
-              <Icons.ArrowLeft size={18} />
-              返回首頁
-            </button>
             <div>
               <p className="font-display text-[10px] font-bold tracking-[0.3em] text-bey-cyan">GARDEN</p>
               <h2 className="text-xl font-black leading-tight text-bey-ink md:text-2xl">家庭花園</h2>
@@ -709,6 +712,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
             icon={<Icons.Disc3 size={20} />}
             label="陀螺"
             bgColor="bg-bey-cyan"
+            dot={beyHasTodo}
+          />
+          <NavItem
+            active={isGardenTab}
+            onClick={() => setActiveTab('garden')}
+            icon={<Icons.Leaf size={20} />}
+            label="花園"
+            bgColor="bg-bey-cyan"
+            dot={gardenHasTodo}
           />
           <NavItem
             active={activeTab === 'log'} 
@@ -836,6 +848,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
             onClick={() => setActiveTab('bey')}
             icon={<Icons.Disc3 size={22} />}
             label="陀螺"
+            dot={beyHasTodo}
+          />
+          <MobileNavItem
+            active={isGardenTab}
+            onClick={() => setActiveTab('garden')}
+            icon={<Icons.Leaf size={22} />}
+            label="花園"
+            dot={gardenHasTodo}
           />
           <MobileNavItem
             active={activeTab === 'log'}
@@ -947,7 +967,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 // --- 桌面版側欄按鈕元件 ---
 // 實心色塊只給作用中的那一顆：顏色在這個系統裡代表「現在在這裡」，
 // 三顆都上色的話 active 就只剩一圈看不見的 ring。
-const NavItem = ({ active, onClick, icon, label, bgColor, badge = 0 }: { active: boolean, onClick: () => void, icon: React.ReactNode, label: string, bgColor: string, badge?: number }) => (
+const NavItem = ({ active, onClick, icon, label, bgColor, dot = false }: { active: boolean, onClick: () => void, icon: React.ReactNode, label: string, bgColor: string, dot?: boolean }) => (
   <button
     type="button"
     onClick={onClick}
@@ -968,11 +988,9 @@ const NavItem = ({ active, onClick, icon, label, bgColor, badge = 0 }: { active:
     {/* 橫式 iPad 用的就是這條側欄，只有圖示的話孩子找不到陀螺在哪 */}
     <span className={`text-xs font-bold ${active ? 'text-bey-ink' : 'text-bey-dim group-hover:text-bey-ink'}`}>{label}</span>
 
-    {badge > 0 && (
-        <div className="absolute right-2 top-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-bey-deep bg-bey-red text-xs font-bold text-bey-void">
-            {badge}
-        </div>
-    )}
+    {/* 青點 = 這裡有事可做（和首頁入口卡同一個記號），不是紅色的「錯誤／數量」 */}
+    {dot && !active && <NavDot className="right-3 top-1.5" />}
+    {dot && !active && <span className="sr-only">（有事可以做）</span>}
   </button>
 );
 
@@ -1005,6 +1023,15 @@ const CollectionTile = ({ onClick, icon, title, lines, alert }: {
   </button>
 );
 
+/** 花園有沒有事可做：可以澆水，或開花了等著選下一顆種子 */
+const hasGardenTodo = (garden: FamilyGardenState, childId: string): boolean =>
+  getAvailableGardenWaterings(garden, childId) > 0 || isGardenPlantBloomed(getActiveGardenPlant(garden), garden);
+
+/** 陀螺工房有沒有事可做：可以鍛造，或魔王今天可以開戰 */
+const hasBeyTodo = (forge: BeyForgeState, boss: BeyBossState, childId: string): boolean =>
+  getAvailableBeyDraws(forge, childId) > 0
+  || getBossAvailability(getBossEntry(boss, getWeekKey()), forge, new Date()) === 'READY';
+
 const CollectionTiles = ({ currentUser, users, forge, boss, garden, onOpenBey, onOpenGarden }: {
   currentUser: User;
   users: User[];
@@ -1014,38 +1041,30 @@ const CollectionTiles = ({ currentUser, users, forge, boss, garden, onOpenBey, o
   onOpenBey: () => void;
   onOpenGarden: () => void;
 }) => {
-  const isChild = currentUser.role === UserRole.CHILD;
+  // 只有孩子的首頁有入口卡；家長從工具列進
   const childId = currentUser.id;
 
-  // 花園：兩邊都看得到生長階段；可澆水只對孩子有意義，澆水是孩子的事
   const plant = getActiveGardenPlant(garden);
   const bloomed = isGardenPlantBloomed(plant, garden);
   const stage = Math.min(plant?.waterings.length ?? 0, garden.wateringsToBloom);
-  const waterings = isChild ? getAvailableGardenWaterings(garden, childId) : 0;
+  const waterings = getAvailableGardenWaterings(garden, childId);
   const stageLine = bloomed ? '開花了！' : `${STAGE_LABELS[stage]} ${stage}/${garden.wateringsToBloom}`;
   const gardenTile = (
     <CollectionTile
       onClick={onOpenGarden}
       icon={<Icons.Leaf size={18} className="text-bey-cyan" />}
       title={getGardenName(users.filter((user) => user.role === UserRole.CHILD))}
-      alert={isChild && (waterings > 0 || bloomed)}
-      lines={isChild
-        ? [
-            bloomed
-              ? <span className="font-bold text-bey-cyan">可以選下一顆種子</span>
-              : waterings > 0
-                ? <span className="font-bold text-bey-cyan">可以澆水 {waterings} 次</span>
-                : `陽光 ${getGardenPointsTowardNextWatering(garden, childId)}/${garden.pointsPerWatering}`,
-            stageLine,
-          ]
-        : [stageLine]}
+      alert={hasGardenTodo(garden, childId)}
+      lines={[
+        bloomed
+          ? <span className="font-bold text-bey-cyan">可以選下一顆種子</span>
+          : waterings > 0
+            ? <span className="font-bold text-bey-cyan">可以澆水 {waterings} 次</span>
+            : `陽光 ${getGardenPointsTowardNextWatering(garden, childId)}/${garden.pointsPerWatering}`,
+        stageLine,
+      ]}
     />
   );
-
-  if (!isChild) {
-    // 家長的陀螺工房從導覽進；首頁只留花園入口
-    return <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{gardenTile}</div>;
-  }
 
   const scrapPerDraw = forge.scrapPerDraw || DEFAULT_SCRAP_PER_DRAW;
   const draws = getAvailableBeyDraws(forge, childId);
@@ -1071,7 +1090,7 @@ const CollectionTiles = ({ currentUser, users, forge, boss, garden, onOpenBey, o
         onClick={onOpenBey}
         icon={<Icons.Disc3 size={18} className="text-bey-cyan" />}
         title="陀螺工房"
-        alert={draws > 0 || availability === 'READY'}
+        alert={hasBeyTodo(forge, boss, childId)}
         lines={[
           draws > 0
             ? <span className="font-bold text-bey-cyan">可鍛造 {draws} 次</span>
@@ -1088,10 +1107,16 @@ const CollectionTiles = ({ currentUser, users, forge, boss, garden, onOpenBey, o
 };
 
 // --- 手機版底部導覽按鈕元件 ---
-const MobileNavItem = ({ active, onClick, icon, label, isDanger = false }: { active: boolean, onClick: () => void, icon: React.ReactNode, label: string, isDanger?: boolean }) => (
+const NavDot = ({ className }: { className: string }) => (
+  <span className={`absolute h-2.5 w-2.5 rounded-full border-2 border-bey-deep bg-bey-cyan ${className}`} aria-hidden="true" />
+);
+
+const MobileNavItem = ({ active, onClick, icon, label, isDanger = false, dot = false }: { active: boolean, onClick: () => void, icon: React.ReactNode, label: string, isDanger?: boolean, dot?: boolean }) => (
   <button
+    type="button"
     onClick={onClick}
-    className={`flex min-h-12 flex-col items-center justify-center py-1.5 px-3 rounded-xl transition-colors min-w-[60px] ${
+    aria-current={active ? 'page' : undefined}
+    className={`relative flex min-h-12 flex-col items-center justify-center py-1.5 px-2 rounded-xl transition-colors min-w-[56px] ${
       active 
         ? 'text-bey-cyan bg-bey-cyan/15'
         : isDanger
@@ -1101,6 +1126,8 @@ const MobileNavItem = ({ active, onClick, icon, label, isDanger = false }: { act
   >
     {icon}
     <span className={`mt-0.5 text-xs font-bold ${active ? 'text-bey-cyan' : ''}`}>{label}</span>
+    {dot && !active && <NavDot className="right-3 top-1" />}
+    {dot && !active && <span className="sr-only">（有事可以做）</span>}
   </button>
 );
 
