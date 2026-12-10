@@ -1,4 +1,4 @@
-const BUILD_VERSION = '2026-12-10T12:02:20.198Z';
+const BUILD_VERSION = '2026-12-10T12:15:23.125Z';
 const APP_BASE_PATH = '/Familypoints-Pages/';
 const CACHE_PREFIX = 'family-points-shell-';
 const SHELL_CACHE = `${CACHE_PREFIX}${BUILD_VERSION}`;
