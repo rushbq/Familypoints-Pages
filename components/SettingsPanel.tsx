@@ -37,8 +37,8 @@ import {
 
 interface SettingsPanelProps {
   appData: AppState;
-  onUpdateItems: (items: ScoreItem[]) => void;
-  onUpdateRewardItems: (items: RewardItem[]) => void; // 新增：更新獎勵函式
+  onUpdateItems: (updater: (items: ScoreItem[]) => ScoreItem[]) => void;
+  onUpdateRewardItems: (updater: (items: RewardItem[]) => RewardItem[]) => void;
   onUpdateGoalRewards: (updater: (items: GoalReward[]) => GoalReward[]) => void;
   onUpdateDiscountCards: (updater: (items: DiscountCard[]) => DiscountCard[]) => void;
   onUpdateRewardCards: (updater: (items: RewardCard[]) => RewardCard[]) => void;
@@ -203,6 +203,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   });
 
   const [activeTab, setActiveTab] = useState<SettingsTabKey>('goals');
+  // 新增表單預設收起：平常進設定是來看、改現有的東西，表單擋在最上面要一直往下捲
+  const [addOpen, setAddOpen] = useState(false);
+  useEffect(() => setAddOpen(false), [activeTab]);
 
   // --- Modal 狀態管理 ---
   const [modalConfig, setModalConfig] = useState<{
@@ -249,7 +252,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       message: '確定要刪除這個評分項目嗎？刪除後無法復原。',
       variant: 'danger',
       onConfirm: () => {
-        onUpdateItems(appData.scoreItems.filter(i => i.id !== id));
+        onUpdateItems((items) => items.filter(i => i.id !== id));
       }
     });
   };
@@ -266,7 +269,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       icon: newItem.icon
     };
 
-    onUpdateItems([...appData.scoreItems, item]);
+    onUpdateItems((items) => [...items, item]);
     setNewItem((prev) => ({
       label: '',
       points: 5,
@@ -274,6 +277,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       category: prev.category ?? ScoreCategory.DAILY,
       icon: prev.icon ?? '⭐',
     }));
+  };
+
+  const handleSaveScoreItem = (id: string, changes: Pick<ScoreItem, 'label' | 'points' | 'category'>) => {
+    onUpdateItems((items) => items.map((item) => (item.id === id ? { ...item, ...changes } : item)));
+  };
+
+  const handleSaveRewardItem = (id: string, changes: Pick<RewardItem, 'label' | 'points'>) => {
+    onUpdateRewardItems((items) => items.map((item) => (item.id === id ? { ...item, ...changes } : item)));
   };
 
   // === 獎勵項目邏輯 (New) ===
@@ -285,7 +296,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       message: '確定要刪除這個獎勵項目嗎？',
       variant: 'danger',
       onConfirm: () => {
-        onUpdateRewardItems(appData.rewardItems.filter(i => i.id !== id));
+        onUpdateRewardItems((items) => items.filter(i => i.id !== id));
       }
     });
   };
@@ -300,7 +311,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         icon: newReward.icon
     };
 
-    onUpdateRewardItems([...appData.rewardItems, item]);
+    onUpdateRewardItems((items) => [...items, item]);
     setNewReward({ label: '', points: 30, icon: '🎁' });
   };
 
@@ -587,7 +598,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
       {activeTab === 'goals' && (
         <Card title="🎯 目標獎勵管理" className="bg-bey-yellow/10 border-bey-yellow/40">
-            <div className="space-y-4 mb-4">
+          <AddFormToggle label="新增目標" open={addOpen} onToggle={setAddOpen}>
+            <div className="space-y-4">
               <ChildRadioGroup
                 name="goal-child"
                 label="這個目標屬於誰？"
@@ -634,6 +646,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
               </div>
             </div>
+          </AddFormToggle>
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 md:gap-4">
               <GoalSection
@@ -737,6 +750,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             })}
           </div>
 
+          <AddFormToggle label={`新增${scoreType === ScoreType.POSITIVE ? '加分' : '扣分'}項目`} open={addOpen} onToggle={setAddOpen} bare>
           <Card
             title={`${scoreType === ScoreType.POSITIVE ? '🌱 新增加分項目' : '🪨 新增扣分項目'}`}
             className={scoreType === ScoreType.POSITIVE ? 'bg-bey-cyan/10 border-bey-cyan/30' : 'bg-bey-red/10 border-bey-red/25'}
@@ -803,12 +817,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               新增{scoreType === ScoreType.POSITIVE ? '加分' : '扣分'}項目
             </Button>
           </Card>
+          </AddFormToggle>
 
           <section className="space-y-2" aria-label={`${scoreType === ScoreType.POSITIVE ? '加分' : '扣分'}項目清單`}>
             <div className="flex items-center justify-between px-1">
               <div>
                 <h3 className="text-sm font-bold text-bey-ink">目前的{scoreType === ScoreType.POSITIVE ? '加分' : '扣分'}項目</h3>
-                <p className="text-xs font-normal text-bey-dim">清單會跟著上方頁籤切換，不需左右或區塊內捲動。</p>
+                <p className="text-xs font-normal text-bey-dim">點鉛筆可以改名稱、分數與分類。</p>
               </div>
               <span className="shrink-0 rounded-full bg-bey-paper px-2.5 py-1 text-xs font-bold text-bey-dim">{visibleScoreItemCount} 項</span>
             </div>
@@ -828,13 +843,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         {option.label} · {items.length}
                       </div>
                       {items.map((item) => (
-                        <ItemRow
+                        <EditableItemRow
                           key={item.id}
                           label={item.label}
                           points={item.points}
                           icon={item.icon}
-                          type={item.type}
+                          kind={item.type === ScoreType.POSITIVE ? 'positive' : 'negative'}
                           category={item.category}
+                          onSave={(label, points, category) => handleSaveScoreItem(item.id, { label, points, category: category ?? item.category })}
                           onDelete={() => handleDeleteScoreItem(item.id)}
                         />
                       ))}
@@ -849,6 +865,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
       {activeTab === 'rewards' && (
         <Card title="🎁 獎勵兌換項目管理" className="bg-bey-yellow/10 border-bey-yellow/40">
+          <AddFormToggle label="新增獎勵" open={addOpen} onToggle={setAddOpen}>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 md:gap-4 items-end mb-4">
             <div className="col-span-1 md:col-span-2">
                 <label className="block text-sm font-bold text-bey-ink mb-2 ml-1">獎勵名稱</label>
@@ -884,32 +901,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             onChange={(icon) => setNewReward({ ...newReward, icon })}
             tone="purple"
           />
+          </AddFormToggle>
 
           <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
              {appData.rewardItems.map(item => (
-                <div key={item.id} className="flex items-center justify-between p-3 bg-bey-paper rounded-xl border border-bey-yellow/40 shadow-sm">
-                   <div className="flex items-center gap-4">
-                       <div className="w-10 h-10 bg-bey-yellow/10 rounded-xl flex items-center justify-center text-2xl">
-                           {item.icon || '🎁'}
-                       </div>
-                       <div>
-                           <div className="font-black text-bey-ink text-sm md:text-base">{item.label}</div>
-                           <div className="text-xs font-bold px-2 py-0.5 rounded-full inline-block bg-bey-yellow text-bey-void">
-                               {item.points} pt
-                           </div>
-                       </div>
-                   </div>
-                   <button 
-                     type="button"
-                     onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteRewardItem(item.id);
-                     }} 
-                     className="text-bey-dim hover:text-bey-red hover:bg-bey-red/10 p-3 rounded-xl transition-colors"
-                   >
-                     <Icons.Trash2 size={20} />
-                   </button>
-                </div>
+                <EditableItemRow
+                  key={item.id}
+                  label={item.label}
+                  points={item.points}
+                  icon={item.icon || '🎁'}
+                  kind="reward"
+                  onSave={(label, points) => handleSaveRewardItem(item.id, { label, points })}
+                  onDelete={() => handleDeleteRewardItem(item.id)}
+                />
              ))}
              {appData.rewardItems.length === 0 && (
                  <div className="col-span-full text-center text-bey-dim py-4 font-bold">沒有獎勵項目</div>
@@ -924,6 +928,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             孩子有特殊表現（例如比賽獲獎）時頒發。頒發時就綁定兌換內容，兌換時<span className="text-bey-yellow">不扣分</span>。
           </p>
 
+          <AddFormToggle label="頒發獎勵卡" open={addOpen} onToggle={setAddOpen}>
           <div className="space-y-3 mb-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
               <ChildRadioGroup
@@ -1011,6 +1016,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </Button>
             </div>
           </div>
+          </AddFormToggle>
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 md:gap-4">
             <CardListColumn title="待兌換" count={activeRewardCards.length} emptyText="目前沒有待兌換的獎勵卡">
@@ -1062,6 +1068,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             由家長手動蓋章的集點卡，<span className="text-bey-yellow">獨立於積分</span>（不加分、不扣分）。集滿即可兌換家長指定的實體禮物。
           </p>
 
+          <AddFormToggle label="建立集點卡" open={addOpen} onToggle={setAddOpen}>
           <div className="space-y-3 mb-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
               <ChildRadioGroup
@@ -1134,6 +1141,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </Button>
             </div>
           </div>
+          </AddFormToggle>
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 md:gap-4">
             <CardListColumn title="集點中" count={activeStampCards.length} emptyText="目前沒有集點中的卡片">
@@ -1315,47 +1323,173 @@ const IconChoiceGrid: React.FC<{
 };
 
 // --- 通用列表列元件 (用於設定頁面) ---
-interface ItemRowProps {
+/** 新增表單的開關：收起時只是一顆按鈕，清單就在它下面 */
+const AddFormToggle: React.FC<{
+  label: string;
+  open: boolean;
+  onToggle: (open: boolean) => void;
+  /** 內容自己就是一張卡片時不要再包外框 */
+  bare?: boolean;
+  children: React.ReactNode;
+}> = ({ label, open, onToggle, bare = false, children }) => {
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => onToggle(true)}
+        aria-expanded={false}
+        className="mb-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-bey-steel bg-bey-paper/60 px-3 text-sm font-bold text-bey-ink transition-colors hover:border-bey-cyan hover:text-bey-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-cyan"
+      >
+        <Icons.Plus size={18} aria-hidden="true" />
+        {label}
+      </button>
+    );
+  }
+  return (
+    <div className={bare ? 'mb-4' : 'mb-4 rounded-xl border border-bey-steel bg-bey-deep/30 p-3'}>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-sm font-bold text-bey-ink">{label}</span>
+        <button
+          type="button"
+          onClick={() => onToggle(false)}
+          aria-expanded={true}
+          className="flex min-h-11 items-center gap-1 rounded-lg px-3 text-xs font-bold text-bey-dim transition-colors hover:bg-bey-paper hover:text-bey-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-cyan"
+        >
+          <Icons.X size={14} aria-hidden="true" />
+          收起
+        </button>
+      </div>
+      {children}
+    </div>
+  );
+};
+
+/**
+ * 評分項目／獎勵項目的一列，可以就地編輯名稱、分數（評分項目還有分類）。
+ * 以前只能刪掉重建，改個分數就得把圖示、分類重選一次。
+ */
+const EditableItemRow: React.FC<{
   label: string;
   points: number;
   icon?: string;
-  type?: ScoreType;
+  kind: 'positive' | 'negative' | 'reward';
   category?: ScoreCategory;
+  onSave: (label: string, points: number, category?: ScoreCategory) => void;
   onDelete: () => void;
-}
+}> = ({ label, points, icon, kind, category, onSave, onDelete }) => {
+  const [editing, setEditing] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(label);
+  const [draftPoints, setDraftPoints] = useState(String(points));
+  const [draftCategory, setDraftCategory] = useState<ScoreCategory | undefined>(category);
 
-const ItemRow: React.FC<ItemRowProps> = ({ label, points, icon, type, category, onDelete }) => (
-  <div className="flex items-center justify-between p-3 bg-bey-paper rounded-xl border border-bey-ink/5 hover:border-bey-ink/20 transition-colors group">
-    <div className="flex items-center gap-3 min-w-0">
-      <div className="w-9 h-9 bg-bey-deep rounded-lg flex items-center justify-center text-xl flex-shrink-0">
+  const startEdit = () => {
+    setDraftLabel(label);
+    setDraftPoints(String(points));
+    setDraftCategory(category);
+    setEditing(true);
+  };
+  const parsedPoints = parseInt(draftPoints, 10);
+  const canSave = draftLabel.trim().length > 0 && parsedPoints > 0;
+  const save = () => {
+    if (!canSave) return;
+    onSave(draftLabel.trim(), parsedPoints, draftCategory);
+    setEditing(false);
+  };
+
+  const pointsChip = kind === 'positive'
+    ? { text: `+${points}`, className: 'bg-bey-lime/20 text-bey-lime' }
+    : kind === 'negative'
+      ? { text: `-${points}`, className: 'bg-bey-red/20 text-bey-red' }
+      : { text: `${points} pt`, className: 'bg-bey-yellow text-bey-void' };
+
+  if (editing) {
+    return (
+      <div className="rounded-xl border border-bey-cyan bg-bey-paper p-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
+          <label className="min-w-0">
+            <span className="mb-1 block text-xs font-medium text-bey-dim">名稱</span>
+            <input
+              type="text"
+              value={draftLabel}
+              onChange={(e) => setDraftLabel(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false); }}
+              autoFocus
+              className="w-full rounded-lg border border-bey-steel bg-bey-deep px-3 py-2 text-sm font-bold text-bey-ink outline-none focus:border-bey-cyan"
+            />
+          </label>
+          <label>
+            <span className="mb-1 block text-xs font-medium text-bey-dim">{kind === 'reward' ? '兌換點數' : '分數'}</span>
+            <input
+              type="number"
+              min={1}
+              inputMode="numeric"
+              value={draftPoints}
+              onChange={(e) => setDraftPoints(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false); }}
+              className="w-full rounded-lg border border-bey-steel bg-bey-deep px-2 py-2 text-center text-sm font-bold tabular-nums text-bey-ink outline-none focus:border-bey-cyan"
+            />
+          </label>
+        </div>
+        {category !== undefined && (
+          <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="分類">
+            {SCORE_CATEGORY_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setDraftCategory(option.value)}
+                aria-pressed={draftCategory === option.value}
+                className={`min-h-11 rounded-full border px-4 text-xs font-bold transition-colors ${
+                  draftCategory === option.value ? 'border-bey-cyan bg-bey-cyan text-bey-void' : 'border-bey-steel bg-bey-deep text-bey-dim hover:text-bey-ink'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="mt-3 flex gap-2">
+          <Button size="sm" variant="ghost" className="flex-1" onClick={() => setEditing(false)}>取消</Button>
+          <Button size="sm" variant="primary" className="flex-[2]" onClick={save} disabled={!canSave} icon={<Icons.Check size={16} />}>儲存</Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-bey-steel bg-bey-paper p-2 pl-3">
+      <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-bey-deep text-xl" aria-hidden="true">
         {icon}
       </div>
-      <div className="min-w-0">
-        <div className="font-bold text-bey-ink text-sm truncate">{label}</div>
-        <div className="flex flex-wrap items-center gap-2 mt-1">
-          <div className={`text-xs font-bold px-2 py-0.5 rounded-full inline-block ${type === ScoreType.POSITIVE ? 'bg-bey-cyan/20 text-bey-cyan' : 'bg-bey-red/20 text-bey-red'}`}>
-            {type === ScoreType.POSITIVE ? '+' : '-'}{points}
-          </div>
-          {category && (
-            <div className={`text-xs font-bold px-2 py-0.5 rounded-full border inline-block ${getScoreCategoryChipClassName(category)}`}>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-bold text-bey-ink">{label}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${pointsChip.className}`}>{pointsChip.text}</span>
+          {category !== undefined && (
+            <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-bold ${getScoreCategoryChipClassName(category)}`}>
               {getScoreCategoryLabel(category)}
-            </div>
+            </span>
           )}
         </div>
       </div>
+      <button
+        type="button"
+        onClick={startEdit}
+        aria-label={`編輯 ${label}`}
+        className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg text-bey-dim transition-colors hover:bg-bey-cyan/10 hover:text-bey-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-cyan"
+      >
+        <Icons.Pencil size={16} />
+      </button>
+      <button
+        type="button"
+        onClick={onDelete}
+        aria-label={`刪除 ${label}`}
+        className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg text-bey-dim transition-colors hover:bg-bey-red/10 hover:text-bey-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-red"
+      >
+        <Icons.Trash2 size={16} />
+      </button>
     </div>
-    <button 
-      type="button"
-      onClick={(e) => {
-          e.stopPropagation();
-          onDelete();
-      }} 
-      className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg text-bey-dim transition-colors hover:bg-bey-red/10 hover:text-bey-red"
-    >
-      <Icons.Trash2 size={17} />
-    </button>
-  </div>
-);
+  );
+};
 
 const CardListColumn: React.FC<{
   title: string;

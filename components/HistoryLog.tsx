@@ -2,10 +2,13 @@ import React from 'react';
 import { ScoreRecord } from '../types';
 import { Icons } from './Icons';
 import { getScoreCategoryChipClassName, getScoreCategoryLabel } from '../services/familyUtils';
+import { canDeleteRecord } from '../services/recordUtils';
 
 interface HistoryLogProps {
   records: ScoreRecord[];
   showAll: boolean;
+  /** 家長才傳：記錯的紀錄可以刪掉。確認視窗由呼叫端負責 */
+  onDelete?: (record: ScoreRecord) => void;
 }
 
 /** 把時間戳換成當天的 key，用來分組 */
@@ -24,7 +27,7 @@ const getDayLabel = (timestamp: number) => {
   return d.toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'short' });
 };
 
-export const HistoryLog: React.FC<HistoryLogProps> = ({ records, showAll }) => {
+export const HistoryLog: React.FC<HistoryLogProps> = ({ records, showAll, onDelete }) => {
   // Sort by latest
   const sortedRecords = [...records].sort((a, b) => b.timestamp - a.timestamp);
 
@@ -65,7 +68,10 @@ export const HistoryLog: React.FC<HistoryLogProps> = ({ records, showAll }) => {
       {group.items.map((record) => (
         <div key={record.id} className="group flex items-start gap-2.5 px-3 py-2.5 transition-colors hover:bg-bey-paper/60">
           <div className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
-              record.pointsChange > 0 ? 'bg-bey-lime text-bey-void' : 'bg-bey-red text-bey-void'
+              // 0 分（獎勵卡兌換）不是扣分，不該用紅色
+              record.pointsChange > 0 ? 'bg-bey-lime text-bey-void'
+                : record.pointsChange < 0 ? 'bg-bey-red text-bey-void'
+                : 'border border-bey-steel bg-bey-paper text-bey-dim'
           }`}>
              {record.pointsChange > 0 ? '+' : ''}{record.pointsChange}
           </div>
@@ -95,6 +101,16 @@ export const HistoryLog: React.FC<HistoryLogProps> = ({ records, showAll }) => {
                 </div>
              )}
           </div>
+          {onDelete && canDeleteRecord(record) && (
+            <button
+              type="button"
+              onClick={() => onDelete(record)}
+              aria-label={`刪除紀錄：${record.childName} ${record.itemName}`}
+              className="-my-1 -mr-1.5 flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg text-bey-dim transition-colors hover:bg-bey-red/10 hover:text-bey-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-red"
+            >
+              <Icons.Trash2 size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
       ))}
           </div>

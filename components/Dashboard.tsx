@@ -33,6 +33,7 @@ import { RewardRedeemer } from './RewardRedeemer';
 import { ConfirmationModal } from './ui/ConfirmationModal';
 import { ArenaMark } from './ArenaMark';
 import { BeyTop } from './BeyTop';
+import { ParentHome } from './ParentHome';
 import { FamilyGarden, getGardenName, STAGE_LABELS } from './FamilyGarden';
 import { BeyForge } from './BeyForge';
 import { BeyBoss } from './BeyBoss';
@@ -67,7 +68,6 @@ import {
   getTodayDateKey,
   getUnusedDiscountCards,
   groupScoreItemsByCategory,
-  isGoalPendingDecision,
   isGoalWithinActiveWindow,
   isStampCardComplete,
   SCORE_CATEGORY_OPTIONS,
@@ -82,10 +82,11 @@ interface DashboardProps {
   data: AppState;
   onLogout: () => void;
   onAddRecord: (record: Omit<ScoreRecord, 'id' | 'timestamp'>) => ScoreRecord | null;
-  onUpdateItems: (items: ScoreItem[]) => void;
+  onDeleteRecord: (recordId: string) => void;
+  onUpdateItems: (updater: (items: ScoreItem[]) => ScoreItem[]) => void;
   onSendMessage: (msg: Omit<SecretMessage, 'id' | 'timestamp' | 'isRead'>) => void;
   onMarkMessageRead: (id: string) => void;
-  onUpdateRewardItems: (items: RewardItem[]) => void;
+  onUpdateRewardItems: (updater: (items: RewardItem[]) => RewardItem[]) => void;
   onUpdateGoalRewards: (updater: (items: GoalReward[]) => GoalReward[]) => void;
   onUpdateDiscountCards: (updater: (items: DiscountCard[]) => DiscountCard[]) => void;
   onUpdateRewardCards: (updater: (items: RewardCard[]) => RewardCard[]) => void;
@@ -114,6 +115,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   data, 
   onLogout, 
   onAddRecord, 
+  onDeleteRecord,
   onUpdateItems,
   onSendMessage,
   onMarkMessageRead,
@@ -158,8 +160,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const visibleChildIds = new Set(visibleChildren.map((child) => child.id));
   const visibleGoals = data.goalRewards.filter((goal) => visibleChildIds.has(goal.childId));
   const activeGoalReminders = visibleGoals.filter((goal) => isGoalWithinActiveWindow(goal, today));
-  const pendingGoalReminders = visibleGoals.filter((goal) => isGoalPendingDecision(goal, today));
-  const hasGoalReminders = activeGoalReminders.length > 0 || pendingGoalReminders.length > 0;
 
   // 隊色輪替。青色是系統主色（作用中、確認、焦點），不拿來當隊色，
   // 否則孩子的識別會和「這是可以按的東西」混在一起。
@@ -196,13 +196,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
   } | null>(null);
 
   // --- 狀態：操作回饋 toast。加分、蓋章後視窗一關就沒有任何回應，家長不確定到底有沒有記上 ---
-  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  // 能復原的操作多留幾秒，讓家長有時間按「復原」
+  const [toast, setToast] = useState<{ id: number; text: string; undo?: () => void } | null>(null);
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2600);
+    const timer = window.setTimeout(() => setToast(null), toast.undo ? 6000 : 2600);
     return () => window.clearTimeout(timer);
   }, [toast]);
-  const showToast = (text: string) => setToast({ id: Date.now(), text });
+  const showToast = (text: string, undo?: () => void) => setToast({ id: Date.now(), text, undo });
+  const undoRecord = (record: ScoreRecord | null) => (record
+    ? () => { onDeleteRecord(record.id); showToast('已復原'); }
+    : undefined);
 
   const childNameOf = (childId: string) => data.users.find((u) => u.id === childId)?.name ?? '';
 
@@ -211,9 +215,47 @@ export const Dashboard: React.FC<DashboardProps> = ({
     if (!isParent) return;
     onUpdateStampCards((items) => adjustStampCardStamps(items, card.id, delta));
     const next = Math.max(0, Math.min(card.targetStamps, card.stamps + delta));
-    showToast(delta > 0
-      ? `${childNameOf(card.childId)}・${card.title} 蓋了一章（${next}/${card.targetStamps}）`
-      : `${childNameOf(card.childId)}・${card.title} 收回一章（${next}/${card.targetStamps}）`);
+    showToast(
+      delta > 0
+        ? `${childNameOf(card.childId)}・${card.title} 蓋了一章（${next}/${card.targetStamps}）`
+        : `${childNameOf(card.childId)}・${card.title} 收回一章（${next}/${card.targetStamps}）`,
+      delta > 0
+        ? () => { onUpdateStampCards((items) => adjustStampCardStamps(items, card.id, -delta)); showToast('已復原'); }
+        : undefined,
+    );
+  };
+
+  // 日誌刪除：刪除前確認，並說明會一起還原什麼
+  const handleDeleteRecord = (record: ScoreRecord) => {
+    if (!isParent) return;
+    const sign = record.pointsChange > 0 ? '+' : '';
+    setHomeConfirm({
+      title: '刪除這筆紀錄？',
+      message: `${record.childName}・${record.itemName}（${sign}${record.pointsChange}）\n分數會跟著調整；這筆加分給的陽光與鋼料、兌換用掉的卡片也會一起還原。\n刪除後無法復原。`,
+      confirmText: '刪除',
+      variant: 'danger',
+      onConfirm: () => {
+        onDeleteRecord(record.id);
+        showToast('已刪除紀錄');
+      },
+    });
+  };
+
+  // 首頁常用加分：一按就記，不開視窗；按錯就按提示上的「復原」
+  const handleQuickAdd = (childId: string, item: ScoreItem) => {
+    if (!isParent) return;
+    const record = onAddRecord({
+      childId,
+      childName: childNameOf(childId) || 'Unknown',
+      itemId: item.id,
+      itemName: item.label,
+      pointsChange: item.type === ScoreType.POSITIVE ? item.points : -item.points,
+      scoreCategory: item.category,
+      note: '',
+      createdById: currentUser.id,
+      createdByName: currentUser.name,
+    });
+    showToast(`${childNameOf(childId)} +${item.points}・${item.label}`, undoRecord(record));
   };
 
   const handleRedeemStampCard = (card: StampCard) => {
@@ -262,19 +304,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
         return (
           <div className="space-y-4 md:space-y-5 animate-pop">
             {isParent ? (
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                    <p className="font-display text-[10px] font-bold tracking-[0.3em] text-bey-cyan">REFEREE PANEL</p>
-                    <h2 className="text-xl md:text-2xl font-black text-bey-ink leading-tight">
-                        {new Date().getHours() < 12 ? '早安！' : '你好！'}
-                        <span className="text-bey-cyan ml-1">{currentUser.name}</span>
-                    </h2>
-                    <p className="text-bey-dim font-normal mt-1 text-xs md:text-sm">記錄今天的對戰結果</p>
-                </div>
-                <div className="bg-bey-panel px-2.5 py-1.5 flex-shrink-0 soft-card clip-notch-sm">
-                    <span className="font-display font-bold text-bey-dim text-xs">{new Date().toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric', weekday: 'short' })}</span>
-                </div>
-              </div>
+              <ParentHome
+                currentUser={currentUser}
+                data={data}
+                children={allChildren}
+                teamColors={colorThemes}
+                onQuickAdd={handleQuickAdd}
+                onOpenLogger={(childId, type) => setIsLoggingAction({ childId, type })}
+                onOpenRedeem={(childId) => setIsRedeemingReward({ childId })}
+                onAdjustStamp={handleAdjustStamp}
+                onRedeemStampCard={handleRedeemStampCard}
+                onRedeemRewardCard={handleRedeemRewardCard}
+                onResolveGoal={handleResolveGoal}
+              />
             ) : (
               <ChildHomeSummary
                 currentUser={currentUser}
@@ -297,57 +339,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 rewardCards={data.rewardCards}
                 stampCards={data.stampCards}
               />
-            )}
-
-            {/* 寬螢幕把目標提醒移到右側欄，計分卡才不會被拉成 600px 寬、
-                按鈕變成 500px 的長條。 */}
-            {isParent && (
-              <div className={`grid items-start gap-3 md:gap-4 ${
-                hasGoalReminders ? 'xl:grid-cols-[minmax(0,1fr)_21rem]' : ''
-              }`}>
-              <div className={`grid gap-3 md:gap-4 ${visibleChildren.length === 1 ? 'grid-cols-1 max-w-xl' : 'grid-cols-2'}`}>
-                {childScores.map((cs, idx) => (
-                  <ScoreCard
-                    key={cs.user.id}
-                    user={cs.user}
-                    score={cs.score}
-                    onAddPoints={() => setIsLoggingAction({ childId: cs.user.id, type: 'POSITIVE' })}
-                    onDeductPoints={() => setIsLoggingAction({ childId: cs.user.id, type: 'NEGATIVE' })}
-                    onRedeem={() => setIsRedeemingReward({ childId: cs.user.id })}
-                    canManageScoreActions
-                    colorTheme={colorThemes[idx % colorThemes.length]}
-                    availableDiscountCardCount={getUnusedDiscountCards(data.discountCards, cs.user.id).length}
-                  />
-                ))}
-              </div>
-
-              <ParentGoalReminderSection
-                goals={activeGoalReminders}
-                pendingGoals={pendingGoalReminders}
-                users={data.users}
-                discountCards={data.discountCards}
-                onResolve={handleResolveGoal}
-              />
-              </div>
-            )}
-
-            {/* 家長專屬：獎勵卡與集點卡。放在收集區前面，家長的東西才連在一起。 */}
-            {isParent && (
-              <div className={`grid gap-3 md:gap-4 ${visibleChildren.length === 1 ? 'grid-cols-1 max-w-xl mx-auto' : 'grid-cols-1 md:grid-cols-2'}`}>
-                {childScores.map((cs) => (
-                  <FamilyCardsSection
-                    key={cs.user.id}
-                    childId={cs.user.id}
-                    childName={cs.user.name}
-                    rewardCards={data.rewardCards}
-                    stampCards={data.stampCards}
-                    isParent={isParent}
-                    onRedeemRewardCard={handleRedeemRewardCard}
-                    onAdjustStamp={handleAdjustStamp}
-                    onRedeemStampCard={handleRedeemStampCard}
-                  />
-                ))}
-              </div>
             )}
 
             {/* 收集區：只放入口卡，內容在各自的頁面；有事可做的那張才亮 */}
@@ -497,7 +488,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
              </div>
 
-             <HistoryLog records={filteredRecords} showAll={true} />
+             <HistoryLog records={filteredRecords} showAll={true} onDelete={isParent ? handleDeleteRecord : undefined} />
            </Card>
         );
       }
@@ -528,7 +519,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
     // 「其它」自訂分數
     if (itemId === '__custom__' && customPoints) {
-      onAddRecord({
+      const customRecord = onAddRecord({
         childId: loggingAction.childId,
         childName: child?.name || 'Unknown',
         itemId: '__custom__',
@@ -540,14 +531,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         createdByName: currentUser.name
       });
       setIsLoggingAction(null);
-      showToast(`${child?.name ?? ''} ${loggingAction.type === 'POSITIVE' ? '+' : '−'}${customPoints}・其它`);
+      showToast(`${child?.name ?? ''} ${loggingAction.type === 'POSITIVE' ? '+' : '−'}${customPoints}・其它`, undoRecord(customRecord));
       return;
     }
 
     const item = data.scoreItems.find(i => i.id === itemId);
     if (!item) return;
 
-    onAddRecord({
+    const itemRecord = onAddRecord({
       childId: loggingAction.childId,
       childName: child?.name || 'Unknown',
       itemId: item.id,
@@ -559,7 +550,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       createdByName: currentUser.name
     });
     setIsLoggingAction(null);
-    showToast(`${child?.name ?? ''} ${item.type === 'POSITIVE' ? '+' : '−'}${item.points}・${item.label}`);
+    showToast(`${child?.name ?? ''} ${item.type === 'POSITIVE' ? '+' : '−'}${item.points}・${item.label}`, undoRecord(itemRecord));
   };
 
   /**
@@ -603,7 +594,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       );
     }
     setIsRedeemingReward(null);
-    showToast(`${child?.name ?? ''} 兌換了 ${reward.label}（−${finalCost}）`);
+    showToast(`${child?.name ?? ''} 兌換了 ${reward.label}（−${finalCost}）`, undoRecord(record));
   };
 
   /**
@@ -640,6 +631,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           : item,
       ),
     );
+    showToast(`已兌換獎勵卡：${card.rewardLabel}`, undoRecord(record));
   };
 
   // 開啟獎勵卡兌換確認視窗
@@ -892,9 +884,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
           aria-live="polite"
           className="pointer-events-none fixed inset-x-0 bottom-24 z-[60] flex justify-center px-4 lg:bottom-6"
         >
-          <div className="flex max-w-sm items-center gap-2 rounded-xl border border-bey-steel bg-bey-panel px-4 py-3 text-sm font-bold text-bey-ink shadow-[0_8px_24px_rgba(0,0,0,0.5)] animate-pop">
+          <div className="pointer-events-auto flex max-w-md items-center gap-2 rounded-xl border border-bey-steel bg-bey-panel py-1.5 pl-4 pr-1.5 text-sm font-bold text-bey-ink shadow-[0_8px_24px_rgba(0,0,0,0.5)] animate-pop">
             <Icons.Check size={16} className="flex-shrink-0 text-bey-cyan" aria-hidden="true" />
-            <span className="min-w-0">{toast.text}</span>
+            <span className="min-w-0 flex-1 py-1.5">{toast.text}</span>
+            {toast.undo ? (
+              <button
+                type="button"
+                onClick={() => { const undo = toast.undo; setToast(null); undo?.(); }}
+                className="flex min-h-11 flex-shrink-0 items-center gap-1 rounded-lg px-3 text-sm font-bold text-bey-cyan transition-colors hover:bg-bey-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-cyan"
+              >
+                <Icons.Undo2 size={16} aria-hidden="true" />
+                復原
+              </button>
+            ) : <span className="w-2.5" aria-hidden="true" />}
           </div>
         </div>
       )}
@@ -1201,94 +1203,6 @@ const ChildHomeSummary = ({
         </Button>
       </div>
     </section>
-  );
-};
-
-const ParentGoalReminderSection = ({
-  goals,
-  pendingGoals,
-  users,
-  discountCards,
-  onResolve,
-}: {
-  goals: GoalReward[];
-  pendingGoals: GoalReward[];
-  users: User[];
-  discountCards: DiscountCard[];
-  /** 待判定的目標在首頁就能判定，不必進設定頁找 */
-  onResolve?: (goal: GoalReward, status: GoalRewardStatus.ACHIEVED | GoalRewardStatus.NOT_ACHIEVED) => void;
-}) => {
-  if (goals.length === 0 && pendingGoals.length === 0) {
-    return null;
-  }
-
-  const renderGoalCard = (goal: GoalReward, tone: 'active' | 'pending') => {
-    const child = users.find((user) => user.id === goal.childId);
-    const hasIssuedCard = discountCards.some((card) => card.goalId === goal.id);
-
-    return (
-      <div
-        key={goal.id}
-        className={`px-3 py-2.5 rounded-xl ${
-          tone === 'pending'
-            ? 'bg-bey-red/10'
-            : 'bg-bey-deep/45'
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-          <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-bey-paper text-bey-dim">
-            {child?.name ?? '未指定孩子'}
-          </span>
-          <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-            tone === 'pending' ? 'bg-bey-red/15 text-bey-red' : 'bg-bey-cyan/15 text-bey-cyan'
-          }`}>
-            {tone === 'pending' ? '待判定' : '進行中'}
-          </span>
-          {hasIssuedCard && (
-            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-bey-lime/20 text-bey-lime">
-              已發卡
-            </span>
-          )}
-        </div>
-        <p className="font-bold text-sm text-bey-ink leading-snug">{goal.targetText}</p>
-        <p className="text-xs font-normal text-bey-dim mt-1">{formatGoalDateRange(goal)}</p>
-        {tone === 'pending' && onResolve && (
-          <div className="mt-2 flex gap-1.5">
-            <Button size="sm" variant="primary" className="flex-1" onClick={() => onResolve(goal, GoalRewardStatus.ACHIEVED)} icon={<Icons.Check size={16} />}>
-              達成
-            </Button>
-            <Button size="sm" variant="outline" className="flex-1 text-bey-red hover:border-bey-red/50 hover:text-bey-red" onClick={() => onResolve(goal, GoalRewardStatus.NOT_ACHIEVED)}>
-              未達成
-            </Button>
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  return (
-    <Card className="bg-bey-paper">
-      <div className="flex items-center mb-3 gap-2">
-        <div className="w-8 h-8 bg-bey-yellow/15 rounded-lg text-bey-yellow flex items-center justify-center"><Icons.Calendar size={17} /></div>
-        <h3 className="text-base font-black text-bey-ink">目標提醒</h3>
-        <div className="ml-auto flex gap-1.5 text-xs font-bold">
-          {pendingGoals.length > 0 && <span className="px-2 py-1 rounded-full bg-bey-red/10 text-bey-red">待判定 {pendingGoals.length}</span>}
-          {goals.length > 0 && <span className="px-2 py-1 rounded-full bg-bey-cyan/10 text-bey-cyan">進行中 {goals.length}</span>}
-        </div>
-      </div>
-      <div className="space-y-2">
-        {pendingGoals.length > 0 && (
-          <div className="space-y-2">
-            {pendingGoals.map((goal) => renderGoalCard(goal, 'pending'))}
-          </div>
-        )}
-        {goals.length > 0 && (
-          <div className="space-y-2">
-            {goals.map((goal) => renderGoalCard(goal, 'active'))}
-          </div>
-        )}
-      </div>
-    </Card>
   );
 };
 
@@ -1644,81 +1558,3 @@ const ScoreGuidePanel = ({
     </div>
   </div>
 );
-
-// --- 積分卡片元件 (包含操作按鈕) ---
-const ScoreCard = ({ user, score, onAddPoints, onDeductPoints, onRedeem, canManageScoreActions, colorTheme, availableDiscountCardCount }: { 
-  user: User, 
-  score: number, 
-  onAddPoints: () => void,
-  onDeductPoints: () => void,
-  onRedeem: () => void,
-  canManageScoreActions: boolean,
-  colorTheme: 'purple' | 'orange',
-  availableDiscountCardCount: number,
-}) => {
-  // 隊色紫 / 隊色橘：兩個孩子在首頁就是對戰的兩側。
-  const isHome = colorTheme === 'purple';
-  const accentText = isHome ? 'text-bey-purple' : 'text-bey-orange';
-  const accentBorder = isHome ? 'border-t-bey-purple' : 'border-t-bey-orange';
-  const accentGlow = isHome ? 'glow-purple' : 'glow-orange';
-
-  return (
-    <div className={`relative overflow-hidden bg-bey-panel soft-card clip-notch border-t-[3px] ${accentBorder} p-3 md:p-4`}>
-      <div
-        className="pointer-events-none absolute inset-0 arena-rings opacity-60"
-        style={{ '--rings-x': '80%', '--rings-y': '20%' } as React.CSSProperties}
-        aria-hidden="true"
-      />
-
-      <div className="relative flex items-center gap-2.5 mb-2.5">
-        <div className="flex-shrink-0" aria-hidden="true">
-          <BeyTop color={colorTheme} size={44} speed="idle" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="text-sm md:text-base font-bold text-bey-ink leading-tight truncate">
-            <span aria-hidden="true">{user.avatar}</span> {user.name}
-          </h3>
-          <span className={`text-xs font-bold ${availableDiscountCardCount > 0 ? 'text-bey-ink' : 'text-bey-dim'}`}>
-            🎟️ 5 折卡 {availableDiscountCardCount} 張
-          </span>
-        </div>
-      </div>
-
-      <div className={`relative clip-notch-sm px-3 py-2 mb-2.5 flex items-baseline justify-center gap-1.5 bg-bey-void/50 border border-bey-steel`}>
-        <span className={`text-3xl md:text-4xl font-bold italic leading-none tabular-nums ${accentText} ${accentGlow}`}>{score}</span>
-        <span className="font-display text-[10px] font-bold tracking-widest text-bey-dim">PTS</span>
-      </div>
-
-      {/* 日常操作九成是加分，所以加分獨佔一列當主角；
-          扣分降成外框紅字，少用、也不該和加分一樣大聲。 */}
-      {/* 兩張卡並排時每張只有約 155px，三顆鈕擠一排會把文字折成三行，
-          所以手機直接直向堆疊，md 以上才排成兩欄。 */}
-      <div className="relative grid grid-cols-1 gap-1.5 md:grid-cols-2">
-        {canManageScoreActions && (
-          <Button variant="success" className="md:col-span-2" onClick={onAddPoints}>
-            ＋ 加分
-          </Button>
-        )}
-        {canManageScoreActions && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="px-2 text-bey-red hover:border-bey-red/50 hover:text-bey-red"
-            onClick={onDeductPoints}
-          >
-            − 扣分
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="reward"
-          className={`px-3 text-xs ${canManageScoreActions ? '' : 'md:col-span-2'}`}
-          onClick={onRedeem}
-          icon={<Icons.Gift size={14} />}
-        >
-          兌換獎勵
-        </Button>
-      </div>
-    </div>
-  );
-};

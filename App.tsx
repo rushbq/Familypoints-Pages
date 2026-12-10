@@ -27,6 +27,7 @@ import { Dashboard } from './components/Dashboard';
 import { CloudLogin } from './components/CloudLogin';
 import { PreviewHarness } from './components/PreviewHarness';
 import { auth, firebaseConfigError } from './services/firebase';
+import { deleteScoreRecord } from './services/recordUtils';
 import {
   addGardenPositivePoints,
   startFamilyGardenPlant,
@@ -259,12 +260,19 @@ const App: React.FC = () => {
     return newRecord;
   };
 
-  const handleUpdateItems = (items: ScoreItem[]) => {
-    applyMutation((prev) => ({ ...prev, scoreItems: items }));
+  // 改成 updater：以雲端最新的清單為準，兩台裝置同時改設定不會整份互相蓋掉
+  const handleUpdateItems = (updater: (items: ScoreItem[]) => ScoreItem[]) => {
+    applyMutation((prev) => ({ ...prev, scoreItems: updater(prev.scoreItems) }));
   };
 
-  const handleUpdateRewardItems = (items: RewardItem[]) => {
-    applyMutation((prev) => ({ ...prev, rewardItems: items }));
+  const handleUpdateRewardItems = (updater: (items: RewardItem[]) => RewardItem[]) => {
+    applyMutation((prev) => ({ ...prev, rewardItems: updater(prev.rewardItems) }));
+  };
+
+  // 刪除一筆記錯的紀錄；花園、工房點數與用掉的卡片一起還原
+  const handleDeleteRecord = (recordId: string) => {
+    if (!currentUser || currentUser.role !== UserRole.PARENT) return;
+    applyMutation((prev) => deleteScoreRecord(prev, recordId));
   };
 
   const handleWaterGarden = (childId: string) => {
@@ -547,6 +555,7 @@ const App: React.FC = () => {
         data={data}
         onLogout={handleLogout}
         onAddRecord={handleAddRecord}
+        onDeleteRecord={handleDeleteRecord}
         onUpdateItems={handleUpdateItems}
         onSendMessage={handleSendMessage}
         onMarkMessageRead={handleMarkMessageRead}

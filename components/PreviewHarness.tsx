@@ -16,6 +16,7 @@ import {
 import { Dashboard } from './Dashboard';
 import { RoleSelector } from './RoleSelector';
 import { getMockState } from '../services/mockData';
+import { deleteScoreRecord } from '../services/recordUtils';
 import {
   addGardenPositivePoints,
   startFamilyGardenPlant,
@@ -220,14 +221,15 @@ export const PreviewHarness: React.FC<{ role: string }> = ({ role }) => {
       data={data}
       onLogout={() => window.alert('（預覽模式）登出')}
       onAddRecord={onAddRecord}
-      onUpdateItems={(items: ScoreItem[]) => setData((p) => ({ ...p, scoreItems: items }))}
+      onDeleteRecord={(recordId: string) => setData((p) => deleteScoreRecord(p, recordId))}
+      onUpdateItems={(updater: (items: ScoreItem[]) => ScoreItem[]) => setData((p) => ({ ...p, scoreItems: updater(p.scoreItems) }))}
       onSendMessage={(msg: Omit<SecretMessage, 'id' | 'timestamp' | 'isRead'>) =>
         setData((p) => ({ ...p, messages: [...p.messages, { ...msg, id: Date.now().toString(), timestamp: Date.now(), isRead: false }] }))
       }
       onMarkMessageRead={(id: string) =>
         setData((p) => ({ ...p, messages: p.messages.map((m) => (m.id === id ? { ...m, isRead: true } : m)) }))
       }
-      onUpdateRewardItems={(items: RewardItem[]) => setData((p) => ({ ...p, rewardItems: items }))}
+      onUpdateRewardItems={(updater: (items: RewardItem[]) => RewardItem[]) => setData((p) => ({ ...p, rewardItems: updater(p.rewardItems) }))}
       onUpdateGoalRewards={(updater: (items: GoalReward[]) => GoalReward[]) => setData((p) => ({ ...p, goalRewards: updater(p.goalRewards) }))}
       onUpdateDiscountCards={(updater: (items: DiscountCard[]) => DiscountCard[]) => setData((p) => ({ ...p, discountCards: updater(p.discountCards) }))}
       onUpdateRewardCards={(updater: (items: RewardCard[]) => RewardCard[]) => setData((p) => ({ ...p, rewardCards: updater(p.rewardCards) }))}

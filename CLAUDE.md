@@ -22,7 +22,7 @@ A **React 19 + TypeScript + Vite** single-page app deployed as a static site to 
 
 ### State & data flow
 - `App.tsx` is the single source of truth: it holds `useState<AppState | null>` and orchestrates Firebase auth, the Firestore subscription, loading/error UI, and persistence.
-- All state mutations go through handler functions in `App.tsx` (`handleAddRecord`, `handleUpdateItems`, `handleUpdateUsers`, `handleUpdateRewardItems`, `handleUpdateGoalRewards`, `handleUpdateDiscountCards`, `handleSendMessage`, …) passed down via **prop drilling** — there is no abstraction layer. Prefer minimal, local changes.
+- All state mutations go through handler functions in `App.tsx` (`handleAddRecord`, `handleDeleteRecord`, `handleUpdateItems`, `handleUpdateUsers`, `handleUpdateRewardItems`, `handleUpdateGoalRewards`, `handleUpdateDiscountCards`, `handleSendMessage`, …) passed down via **prop drilling** — there is no abstraction layer. Prefer minimal, local changes.
 - When a Firebase user signs in, `App.tsx` subscribes via `subscribeState()`. **Every state change goes through `applyMutation(state => state)`**, never `setData` directly: the mutation is queued, applied to the last cloud snapshot for the UI (`data` = server state + pending mutations), and sent with `commitStateMutation()`, which runs it inside a Firestore **transaction** against the latest cloud doc. This is what keeps two devices from overwriting each other's changes (the old whole-state `setDoc` was last-write-wins).
 - **Mutations must be pure and deterministic**: they are re-applied on every snapshot until the cloud confirms them, and a transaction may re-run. Take `Date.now()`, ids, `getWeekKey()` and random rolls *outside* the mutation (`preRollRandom()` replays the same rolls). A result the UI needs (a drawn part, a boss attempt) is computed from `latestDataRef` before calling `applyMutation` — never smuggled out of a `setState` updater.
 - Each mutation carries an op id; the doc keeps the last 50 in `_ops` so a snapshot tells which pending mutations are already applied, and a retried transaction is never applied twice. Transactions need a connection: offline, mutations queue and retry (on `online` or every 5 s), the UI shows a toast and `beforeunload` warns while anything is unsynced. Non-retryable errors drop the mutation and the UI falls back to the cloud state.
@@ -39,7 +39,10 @@ A **React 19 + TypeScript + Vite** single-page app deployed as a static site to 
    - Tabs: `overview`（首頁）, `bey`（陀螺工房：`BeyBoss` above `BeyForge`）, `log`, `settings` (parent only), plus two home sub-pages that are not in the nav: `garden`（`FamilyGarden`）and `album`（植物圖鑑）. Flow is 首頁 → 花園 → 圖鑑; the album's back button returns to `garden`. The 首頁 nav item counts as active on `overview`, `garden` and `album`. `<main>` scrolls back to the top on every tab change.
    - The desktop sidebar (`lg`+, i.e. landscape iPad) shows a visible `text-xs` label under each icon; icon-only was too hard for the children to find.
    - `FamilyGarden` does not embed the album; it calls `onOpenAlbum` and Dashboard switches to `album`.
-4. `components/SettingsPanel.tsx` — parent-only admin: score-item/reward-item/goal/card editing. There is no backup/restore or export.
+   - The parent `overview` is `components/ParentHome.tsx` (裁判席): a row of score buttons that also picks which child you are recording for (remembered in `localStorage`), a 「待處理」 box for both children (goals past their end date, full stamp cards), the selected child's six most-used positive items as one-tap quick adds, then that child's stamp cards, reward cards and active goals. Stamping, redeeming and judging goals all happen here — the parent never has to visit settings for day-to-day work.
+   - Dashboard shows a toast after every parent action. Record-creating actions (quick add, ActionLogger, redemption, reward card) and a stamp get a 「復原」 button; undoing a record calls `onDeleteRecord`.
+4. `components/SettingsPanel.tsx` — parent-only admin: score-item/reward-item/goal/card editing. Each tab's add form is collapsed behind a 「＋新增」 button so the existing list comes first; score and reward items are edited in place (`EditableItemRow`). There is no backup/restore or export.
+- `components/HistoryLog.tsx` — the 日誌. Parents get a delete button per record (confirmed in Dashboard). `services/recordUtils.ts` `deleteScoreRecord()` removes the record, takes back the garden sunshine and forge scrap it fed (never below what was already spent), and restores a discount card or reward card it used. Carry-over records cannot be deleted.
 - `components/ui/` — shared primitives (`Button`, `Card`, `ConfirmationModal`). `components/Icons.tsx` re-exports from `lucide-react`.
 
 ### Domain model (`types.ts`)
@@ -51,7 +54,8 @@ A **React 19 + TypeScript + Vite** single-page app deployed as a static site to 
   - `DiscountCard` ("五折卡") — issued by achieving a `GoalReward`; consumed in `RewardRedeemer` to halve a redemption cost.
   - `RewardCard` ("獎勵卡") — issued ad-hoc for special achievements; the reward is **bound at issue time** (either an existing `RewardItem` snapshot or a custom label/icon). Redeemed **for free** (writes a `pointsChange: 0` record), then marked `REDEEMED`.
   - `StampCard` ("集點卡") — a parent-stamped punch card **fully independent of points** (never touches score). Parent adjusts `stamps` up to `targetStamps`; when full, redeems for a physical gift and marks `REDEEMED`.
-  - All three follow the same `onUpdate<X>Cards((items) => items)` updater-prop pattern threaded `App.tsx` → `Dashboard` → `SettingsPanel`.
+  - All three follow the same `onUpdate<X>Cards((items) => items)` updater-prop pattern threaded `App.tsx` → `Dashboard` → `SettingsPanel`. `onUpdateItems` / `onUpdateRewardItems` take updaters too, so two devices editing settings never overwrite each other's whole list.
+  - Stamping, redeeming a stamp card, judging a goal and issuing its discount card are pure updaters in `services/familyUtils.ts` (`adjustStampCardStamps`, `markStampCardRedeemed`, `resolveGoalReward`, `issueGoalDiscountCard`), shared by the parent home and settings.
 
 ## Conventions
 
