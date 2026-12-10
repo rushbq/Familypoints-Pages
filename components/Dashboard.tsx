@@ -7,6 +7,7 @@ import {
   DiscountCard,
   FamilyGardenState,
   GoalReward,
+  GoalRewardStatus,
   RewardCard,
   RewardCardStatus,
   RewardItem,
@@ -70,6 +71,10 @@ import {
   isGoalWithinActiveWindow,
   isStampCardComplete,
   SCORE_CATEGORY_OPTIONS,
+  adjustStampCardStamps,
+  issueGoalDiscountCard,
+  markStampCardRedeemed,
+  resolveGoalReward,
 } from '../services/familyUtils';
 
 interface DashboardProps {
@@ -181,6 +186,73 @@ export const Dashboard: React.FC<DashboardProps> = ({
   // --- 狀態：獎勵卡兌換確認 ---
   const [rewardCardToRedeem, setRewardCardToRedeem] = useState<RewardCard | null>(null);
 
+  // --- 狀態：首頁的通用確認視窗（集點卡兌換、目標判定）---
+  const [homeConfirm, setHomeConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmText: string;
+    variant: 'primary' | 'danger';
+    onConfirm: () => void;
+  } | null>(null);
+
+  // --- 狀態：操作回饋 toast。加分、蓋章後視窗一關就沒有任何回應，家長不確定到底有沒有記上 ---
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+  const showToast = (text: string) => setToast({ id: Date.now(), text });
+
+  const childNameOf = (childId: string) => data.users.find((u) => u.id === childId)?.name ?? '';
+
+  // 蓋章是最常用的動作，一按就生效、不跳確認；按錯用 −1 收回
+  const handleAdjustStamp = (card: StampCard, delta: number) => {
+    if (!isParent) return;
+    onUpdateStampCards((items) => adjustStampCardStamps(items, card.id, delta));
+    const next = Math.max(0, Math.min(card.targetStamps, card.stamps + delta));
+    showToast(delta > 0
+      ? `${childNameOf(card.childId)}・${card.title} 蓋了一章（${next}/${card.targetStamps}）`
+      : `${childNameOf(card.childId)}・${card.title} 收回一章（${next}/${card.targetStamps}）`);
+  };
+
+  const handleRedeemStampCard = (card: StampCard) => {
+    if (!isParent) return;
+    setHomeConfirm({
+      title: '兌換集點卡',
+      message: `${childNameOf(card.childId)}的「${card.title}」集滿了，\n要兌換禮物「${card.rewardLabel}」嗎？`,
+      confirmText: '兌換禮物',
+      variant: 'primary',
+      onConfirm: () => {
+        // 時間在外面先取好：updater 等雲端確認時可能被重套，每次都要得到同一個結果
+        const redeemedAt = Date.now();
+        onUpdateStampCards((items) => markStampCardRedeemed(items, card.id, currentUser, redeemedAt));
+        showToast(`已兌換：${card.rewardIcon || '🎁'} ${card.rewardLabel}`);
+      },
+    });
+  };
+
+  const handleResolveGoal = (goal: GoalReward, status: GoalRewardStatus.ACHIEVED | GoalRewardStatus.NOT_ACHIEVED) => {
+    if (!isParent) return;
+    const achieved = status === GoalRewardStatus.ACHIEVED;
+    setHomeConfirm({
+      title: achieved ? '確認達成目標' : '確認未達成',
+      message: achieved
+        ? `${childNameOf(goal.childId)}「${goal.targetText}」\n確認後會立即發放一張 5 折卡。`
+        : `${childNameOf(goal.childId)}「${goal.targetText}」\n確認後標記為未達成，不發 5 折卡。`,
+      confirmText: achieved ? '達成，發卡' : '未達成',
+      variant: achieved ? 'primary' : 'danger',
+      onConfirm: () => {
+        const resolvedAt = Date.now();
+        onUpdateGoalRewards((items) => resolveGoalReward(items, goal.id, status, currentUser, resolvedAt));
+        if (achieved) {
+          onUpdateDiscountCards((items) => issueGoalDiscountCard(items, goal, resolvedAt));
+        }
+        showToast(achieved ? `${childNameOf(goal.childId)} 拿到一張 5 折卡 🎟️` : '已標記為未達成');
+      },
+    });
+  };
+
   /**
    * 渲染主要內容區域
    */
@@ -254,6 +326,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 pendingGoals={pendingGoalReminders}
                 users={data.users}
                 discountCards={data.discountCards}
+                onResolve={handleResolveGoal}
               />
               </div>
             )}
@@ -270,6 +343,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     stampCards={data.stampCards}
                     isParent={isParent}
                     onRedeemRewardCard={handleRedeemRewardCard}
+                    onAdjustStamp={handleAdjustStamp}
+                    onRedeemStampCard={handleRedeemStampCard}
                   />
                 ))}
               </div>
@@ -465,6 +540,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         createdByName: currentUser.name
       });
       setIsLoggingAction(null);
+      showToast(`${child?.name ?? ''} ${loggingAction.type === 'POSITIVE' ? '+' : '−'}${customPoints}・其它`);
       return;
     }
 
@@ -483,6 +559,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       createdByName: currentUser.name
     });
     setIsLoggingAction(null);
+    showToast(`${child?.name ?? ''} ${item.type === 'POSITIVE' ? '+' : '−'}${item.points}・${item.label}`);
   };
 
   /**
@@ -526,6 +603,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       );
     }
     setIsRedeemingReward(null);
+    showToast(`${child?.name ?? ''} 兌換了 ${reward.label}（−${finalCost}）`);
   };
 
   /**
@@ -790,6 +868,36 @@ export const Dashboard: React.FC<DashboardProps> = ({
         confirmText="沒問題！"
         cancelText="再想想"
       />
+
+      {/* 首頁的集點卡兌換、目標判定確認 */}
+      <ConfirmationModal
+        isOpen={homeConfirm !== null}
+        onClose={() => setHomeConfirm(null)}
+        onConfirm={() => {
+          homeConfirm?.onConfirm();
+          setHomeConfirm(null);
+        }}
+        title={homeConfirm?.title ?? ''}
+        message={homeConfirm?.message ?? ''}
+        confirmText={homeConfirm?.confirmText}
+        cancelText="再想想"
+        variant={homeConfirm?.variant}
+      />
+
+      {/* 操作回饋：浮在底部導覽上方，不擋操作 */}
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 bottom-24 z-[60] flex justify-center px-4 lg:bottom-6"
+        >
+          <div className="flex max-w-sm items-center gap-2 rounded-xl border border-bey-steel bg-bey-panel px-4 py-3 text-sm font-bold text-bey-ink shadow-[0_8px_24px_rgba(0,0,0,0.5)] animate-pop">
+            <Icons.Check size={16} className="flex-shrink-0 text-bey-cyan" aria-hidden="true" />
+            <span className="min-w-0">{toast.text}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -1101,11 +1209,14 @@ const ParentGoalReminderSection = ({
   pendingGoals,
   users,
   discountCards,
+  onResolve,
 }: {
   goals: GoalReward[];
   pendingGoals: GoalReward[];
   users: User[];
   discountCards: DiscountCard[];
+  /** 待判定的目標在首頁就能判定，不必進設定頁找 */
+  onResolve?: (goal: GoalReward, status: GoalRewardStatus.ACHIEVED | GoalRewardStatus.NOT_ACHIEVED) => void;
 }) => {
   if (goals.length === 0 && pendingGoals.length === 0) {
     return null;
@@ -1141,6 +1252,16 @@ const ParentGoalReminderSection = ({
         </div>
         <p className="font-bold text-sm text-bey-ink leading-snug">{goal.targetText}</p>
         <p className="text-xs font-normal text-bey-dim mt-1">{formatGoalDateRange(goal)}</p>
+        {tone === 'pending' && onResolve && (
+          <div className="mt-2 flex gap-1.5">
+            <Button size="sm" variant="primary" className="flex-1" onClick={() => onResolve(goal, GoalRewardStatus.ACHIEVED)} icon={<Icons.Check size={16} />}>
+              達成
+            </Button>
+            <Button size="sm" variant="outline" className="flex-1 text-bey-red hover:border-bey-red/50 hover:text-bey-red" onClick={() => onResolve(goal, GoalRewardStatus.NOT_ACHIEVED)}>
+              未達成
+            </Button>
+          </div>
+        )}
       </div>
     );
   };
@@ -1324,6 +1445,8 @@ const FamilyCardsSection = ({
   stampCards,
   isParent,
   onRedeemRewardCard,
+  onAdjustStamp,
+  onRedeemStampCard,
   bare = false,
 }: {
   childId: string;
@@ -1332,6 +1455,9 @@ const FamilyCardsSection = ({
   stampCards: StampCard[];
   isParent: boolean;
   onRedeemRewardCard?: (card: RewardCard) => void;
+  /** 家長才傳：首頁直接蓋章，不必進設定頁 */
+  onAdjustStamp?: (card: StampCard, delta: number) => void;
+  onRedeemStampCard?: (card: StampCard) => void;
   /** 只要內容，不要外框與標題；放進孩子首頁摘要清單展開區時用，免得卡片裡又套一張卡片。 */
   bare?: boolean;
 }) => {
@@ -1384,7 +1510,12 @@ const FamilyCardsSection = ({
           <p className="mb-2 text-xs font-bold text-bey-yellow">集點卡</p>
           <div className="space-y-1.5">
             {activeStampCards.map((card) => (
-              <StampCardRow key={card.id} card={card} />
+              <StampCardRow
+                key={card.id}
+                card={card}
+                onAdjust={isParent ? onAdjustStamp : undefined}
+                onRedeem={isParent ? onRedeemStampCard : undefined}
+              />
             ))}
           </div>
         </div>
@@ -1405,10 +1536,16 @@ const FamilyCardsSection = ({
   );
 };
 
-// --- 集點卡進度列 (展示用) ---
-const StampCardRow = ({ card }: { card: StampCard }) => {
+// --- 集點卡進度列 ---
+// 孩子看到的是進度；家長多一排操作，蓋章 +1 是主角，−1 只為了按錯時收回。
+const StampCardRow = ({ card, onAdjust, onRedeem }: {
+  card: StampCard;
+  onAdjust?: (card: StampCard, delta: number) => void;
+  onRedeem?: (card: StampCard) => void;
+}) => {
   const complete = isStampCardComplete(card);
   const filled = Math.min(card.stamps, card.targetStamps);
+  const canManage = Boolean(onAdjust);
 
   return (
     <div className={`rounded-xl p-2.5 ${complete ? 'bg-bey-yellow/20' : 'bg-bey-deep/35'}`}>
@@ -1417,15 +1554,47 @@ const StampCardRow = ({ card }: { card: StampCard }) => {
           <p className="text-xs font-bold text-bey-ink leading-tight break-words">{card.title}</p>
           <p className="truncate text-xs font-normal text-bey-dim">{card.rewardIcon || '🎁'} {card.rewardLabel}</p>
         </div>
-        <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${complete ? 'bg-bey-yellow text-bey-void' : 'bg-bey-paper text-bey-dim'}`}>
+        <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${complete ? 'bg-bey-yellow text-bey-void' : 'bg-bey-paper text-bey-dim'}`}>
           {filled}/{card.targetStamps}
         </span>
       </div>
       <div className="h-2 rounded-full bg-bey-paper overflow-hidden" aria-label={`已集 ${filled} 點，共 ${card.targetStamps} 點`}>
-        <div className="h-full rounded-full bg-bey-yellow" style={{ width: `${Math.min((filled / card.targetStamps) * 100, 100)}%` }} />
+        <div className="h-full rounded-full bg-bey-yellow transition-[width] duration-300" style={{ width: `${Math.min((filled / card.targetStamps) * 100, 100)}%` }} />
       </div>
-      {complete && (
+      {complete && !canManage && (
         <p className="mt-2 text-xs font-bold text-bey-yellow">集滿了，可以兌換禮物！</p>
+      )}
+      {canManage && (
+        <div className="mt-2 flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => onAdjust?.(card, -1)}
+            disabled={card.stamps <= 0}
+            aria-label={`${card.title} 收回一章`}
+            className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg border border-bey-steel bg-bey-paper text-sm font-bold text-bey-dim transition-colors hover:text-bey-ink disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-cyan"
+          >
+            −1
+          </button>
+          {complete ? (
+            <button
+              type="button"
+              onClick={() => onRedeem?.(card)}
+              className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border-b-4 border-bey-yellowDark bg-bey-yellow px-2 text-sm font-bold text-bey-void transition-transform hover:brightness-110 active:translate-y-[4px] active:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-yellow"
+            >
+              <Icons.Gift size={16} aria-hidden="true" />
+              集滿了，兌換禮物
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onAdjust?.(card, 1)}
+              className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border-b-4 border-bey-cyanDark bg-bey-cyan px-2 text-sm font-bold text-bey-void transition-transform hover:brightness-110 active:translate-y-[4px] active:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bey-cyan"
+            >
+              <Icons.Stamp size={16} aria-hidden="true" />
+              蓋章 +1
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

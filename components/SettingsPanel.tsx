@@ -29,6 +29,10 @@ import {
   groupScoreItemsByCategory,
   isStampCardComplete,
   SCORE_CATEGORY_OPTIONS,
+  adjustStampCardStamps,
+  issueGoalDiscountCard,
+  markStampCardRedeemed,
+  resolveGoalReward,
 } from '../services/familyUtils';
 
 interface SettingsPanelProps {
@@ -348,40 +352,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       variant: status === GoalRewardStatus.ACHIEVED ? 'primary' : 'danger',
       onConfirm: () => {
         const resolvedAt = Date.now();
-        onUpdateGoalRewards((items) =>
-          items.map((item) =>
-            item.id === goal.id
-              ? {
-                  ...item,
-                  status,
-                  resolvedAt,
-                  resolvedById: resolver.id,
-                  resolvedByName: resolver.name,
-                }
-              : item,
-          ),
-        );
-
+        onUpdateGoalRewards((items) => resolveGoalReward(items, goal.id, status, resolver, resolvedAt));
         if (status === GoalRewardStatus.ACHIEVED) {
-          onUpdateDiscountCards((items) => {
-            if (items.some((card) => card.goalId === goal.id)) {
-              return items;
-            }
-
-            return [
-              ...items,
-              {
-                id: `card_${goal.id}`,
-                childId: goal.childId,
-                goalId: goal.id,
-                issuedAt: resolvedAt,
-                usedAt: null,
-                usedById: null,
-                usedByName: null,
-                usedOnRecordId: null,
-              },
-            ];
-          });
+          onUpdateDiscountCards((items) => issueGoalDiscountCard(items, goal, resolvedAt));
         }
       },
     });
@@ -482,13 +455,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   };
 
   const handleAdjustStamp = (card: StampCard, delta: number) => {
-    onUpdateStampCards((items) =>
-      items.map((item) =>
-        item.id === card.id
-          ? { ...item, stamps: Math.max(0, Math.min(item.targetStamps, item.stamps + delta)) }
-          : item,
-      ),
-    );
+    onUpdateStampCards((items) => adjustStampCardStamps(items, card.id, delta));
   };
 
   const handleRedeemStampCard = (card: StampCard) => {
@@ -500,19 +467,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       onConfirm: () => {
         // 時間在外面先取好：updater 等雲端確認時可能被重套，每次都要得到同一個結果
         const redeemedAt = Date.now();
-        onUpdateStampCards((items) =>
-          items.map((item) =>
-            item.id === card.id
-              ? {
-                  ...item,
-                  status: StampCardStatus.REDEEMED,
-                  redeemedAt,
-                  redeemedById: resolver.id,
-                  redeemedByName: resolver.name,
-                }
-              : item,
-          ),
-        );
+        onUpdateStampCards((items) => markStampCardRedeemed(items, card.id, resolver, redeemedAt));
       },
     });
   };

@@ -261,6 +261,62 @@ export const isStampCardComplete = (card: StampCard): boolean => {
   return card.stamps >= card.targetStamps;
 };
 
+// 以下是首頁與設定頁共用的純函式 updater：時間與操作者都由呼叫端先取好，
+// 雲端確認前被重套也會得到同一個結果。
+
+/** 集點卡加減章；以卡片當下的章數為準，兩台裝置同時蓋章不會互相蓋掉 */
+export const adjustStampCardStamps = (cards: StampCard[], cardId: string, delta: number): StampCard[] =>
+  cards.map((card) =>
+    card.id === cardId && card.status === StampCardStatus.ACTIVE
+      ? { ...card, stamps: Math.max(0, Math.min(card.targetStamps, card.stamps + delta)) }
+      : card,
+  );
+
+/** 集點卡兌換禮物，標記為已兌換 */
+export const markStampCardRedeemed = (
+  cards: StampCard[],
+  cardId: string,
+  resolver: { id: string; name: string },
+  redeemedAt: number,
+): StampCard[] =>
+  cards.map((card) =>
+    card.id === cardId && card.status === StampCardStatus.ACTIVE
+      ? { ...card, status: StampCardStatus.REDEEMED, redeemedAt, redeemedById: resolver.id, redeemedByName: resolver.name }
+      : card,
+  );
+
+/** 判定目標達成／未達成 */
+export const resolveGoalReward = (
+  goals: GoalReward[],
+  goalId: string,
+  status: GoalRewardStatus.ACHIEVED | GoalRewardStatus.NOT_ACHIEVED,
+  resolver: { id: string; name: string },
+  resolvedAt: number,
+): GoalReward[] =>
+  goals.map((goal) =>
+    goal.id === goalId
+      ? { ...goal, status, resolvedAt, resolvedById: resolver.id, resolvedByName: resolver.name }
+      : goal,
+  );
+
+/** 目標達成時發一張 5 折卡；同一個目標只發一次 */
+export const issueGoalDiscountCard = (cards: DiscountCard[], goal: GoalReward, issuedAt: number): DiscountCard[] => {
+  if (cards.some((card) => card.goalId === goal.id)) return cards;
+  return [
+    ...cards,
+    {
+      id: `card_${goal.id}`,
+      childId: goal.childId,
+      goalId: goal.id,
+      issuedAt,
+      usedAt: null,
+      usedById: null,
+      usedByName: null,
+      usedOnRecordId: null,
+    },
+  ];
+};
+
 export const groupScoreItemsByCategory = (items: ScoreItem[], type: ScoreType): Map<ScoreCategory, ScoreItem[]> => {
   const grouped = new Map<ScoreCategory, ScoreItem[]>();
 

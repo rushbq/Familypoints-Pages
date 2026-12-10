@@ -15,11 +15,18 @@ interface ActionLoggerProps {
 
 const CUSTOM_ITEM_ID = '__custom__';
 
+// 記住上次用的分類（加分、扣分各記各的）。原本每次開都跳回「日常」，
+// 連續幫兩個孩子記同一類事時，每次都得多點一下分類。只存在記憶體，重新整理就回到預設。
+const lastCategoryByType: Record<'POSITIVE' | 'NEGATIVE', ScoreCategory> = {
+  POSITIVE: ScoreCategory.DAILY,
+  NEGATIVE: ScoreCategory.DAILY,
+};
+
 export const ActionLogger: React.FC<ActionLoggerProps> = ({ isOpen, onClose, onSubmit, items, type, targetChildName }) => {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [customPoints, setCustomPoints] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<ScoreCategory>(ScoreCategory.DAILY);
+  const [selectedCategory, setSelectedCategory] = useState<ScoreCategory>(lastCategoryByType[type]);
 
   useEffect(() => {
     setSelectedItemId(null);
@@ -31,7 +38,7 @@ export const ActionLogger: React.FC<ActionLoggerProps> = ({ isOpen, onClose, onS
     setSelectedItemId(null);
     setNote('');
     setCustomPoints('');
-    setSelectedCategory(ScoreCategory.DAILY);
+    setSelectedCategory(lastCategoryByType[type]);
   }, [isOpen, type]);
 
   // Esc 關閉，和 BeyRulesModal／GardenAlbum 同一套行為。
@@ -56,6 +63,7 @@ export const ActionLogger: React.FC<ActionLoggerProps> = ({ isOpen, onClose, onS
   const isCustomValid = isCustom && customPointsNum > 0 && note.trim().length > 0;
 
   const handleSubmit = () => {
+    lastCategoryByType[type] = selectedCategory;
     if (isCustom) {
       if (!isCustomValid) return;
       onSubmit(CUSTOM_ITEM_ID, note, customPointsNum, selectedCategory);
